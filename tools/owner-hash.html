@@ -27,6 +27,7 @@
 
 <script>
 const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+ 
 document.getElementById('go').addEventListener('click',async()=>{
   const pw=document.getElementById('pw').value;if(pw.length<8){document.getElementById('out').value='Parol kamida 8 ta belgi bo‘lsin.';document.getElementById('out2').value='';return}
   const salt=hex(crypto.getRandomValues(new Uint8Array(16))),enc=new TextEncoder();
@@ -34,7 +35,10 @@ document.getElementById('go').addEventListener('click',async()=>{
   const h=hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode(salt),iterations:310000},key,256));
   document.getElementById('out').value=`pbkdf2$310000$${salt}$${h}`;
   document.getElementById('out2').value=`{salt:'${salt}',hash:'${h}',iter:310000},`;
-});
+});  
+
+
 document.getElementById('sec').addEventListener('click',()=>{document.getElementById('out3').value=hex(crypto.getRandomValues(new Uint8Array(32)))});
 document.getElementById('dk').addEventListener('click',()=>{document.getElementById('out4').value=hex(crypto.getRandomValues(new Uint8Array(32)))});
 </script></body></html>
+   

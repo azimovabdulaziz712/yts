@@ -976,15 +976,16 @@ let salaryRouteCount=1;document.getElementById('addSalaryRoute')?.addEventListen
   }
   selector.value=localStorage.getItem('furaLanguage')||'uz';
   selector.addEventListener('change',()=>applyLanguage(selector.value));
-  applyLanguage(selector.value);
+  applyLanguage(selector.value); 
+  
   // Keep translated page heading when user changes dashboard section.
   document.querySelectorAll('.menu-link').forEach(el=>el.addEventListener('click',()=>{
     const lang=selector.value; const t=translations[lang]||translations.uz;
     if(t[el.dataset.view]) document.getElementById('pageTitle').textContent=t[el.dataset.view];
   }));
-})();
+})();      
 
-
+    
 // Remont boxlariga: davlat va jihoz qayerga o‘rnatilgani
 (function addRepairWhereInputs(){
   const block=p=>`<label for="${p}RepCountry">Qaysi davlatda?</label><input id="${p}RepCountry" type="text" list="countryList" placeholder="Masalan: Rossiya" maxlength="60" autocomplete="off"><label for="${p}RepPlace">Qayerga o‘rnatildi / qo‘yildi?</label><input id="${p}RepPlace" type="text" placeholder="Masalan: old g‘ildirak, Moskva servis" maxlength="120" autocomplete="off">`;
