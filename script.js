@@ -195,7 +195,7 @@ function loadTruckBasics(){
   document.getElementById('vehiclePlate').value=activeTruck;
   document.getElementById('vehicleNote').value=profile.note||'';
   const route=JSON.parse(getTruckValue('route')||'null');
-  if(route){document.getElementById('fromCity').value=route.from||'';document.getElementById('toCity').value=route.to||'';document.getElementById('cargoInfo').value=route.cargo||'';document.getElementById('routeStatus').textContent=`${route.from||''} → ${route.to||''}`;document.getElementById('savedRoute').innerHTML=`<strong>${escapeHtml(route.from||'—')}</strong> → <strong>${escapeHtml(route.to||'—')}</strong><p>Yuk: ${escapeHtml(route.cargo||'Kiritilmagan')}</p>`;syncRouteFields(route.from||'',route.to||'');}
+  if(route){document.getElementById('stopList').innerHTML='';(route.stops||[]).forEach(addStopRow);legTrip=null;pendingVias=Array.isArray(route.vias)?route.vias:[];document.getElementById('fromCity').value=route.from||'';document.getElementById('toCity').value=route.to||'';document.getElementById('cargoInfo').value=route.cargo||'';document.getElementById('cargoTons').value=route.cargoTons||'';document.getElementById('routeStatus').textContent=`${route.from||''} → ${route.to||''}`;document.getElementById('savedRoute').innerHTML=`<strong>${escapeHtml(route.from||'—')}</strong> → <strong>${escapeHtml(route.to||'—')}</strong><p>Yuk: ${escapeHtml(route.cargo||'Kiritilmagan')}</p>`;syncRouteFields(route.from||'',route.to||'');}
   smaskaDateInput.value=getTruckValue('furaSmaskaChangedDate')||dateToLocalInput(new Date());
   renderSmaska();
   renderOil();
@@ -285,6 +285,11 @@ loginForm.addEventListener('submit', async (event) => {
 });
 const views = {
   home: ['homeView', 'Asosiy joy'],
+  cargoTake: ['cargoView', 'Yuk olish'],
+  cash: ['cashView', 'Naxt pul'],
+  extra: ['extraView', 'Qo‘shimcha rasxod'],
+  transit: ['transitView', 'Perexod'],
+  fuel: ['fuelView', 'Yoqilg‘i'],
   vehicle: ['vehicleView', 'Mashina haqida ma’lumot'],
   routes: ['routesView', 'Yo‘nalishlar'],
   repair: ['repairView', 'Remont'],
@@ -305,6 +310,9 @@ function showView(name) {
   if (name === 'history') renderHistory();
   if (name === 'payments') renderPayments();
   if (name === 'repair') renderAdblue();
+  if (name === 'cash') renderLedger(LEDGERS.cash);
+  if (name === 'transit') renderLedger(LEDGERS.transit);
+  if (name === 'extra') renderLedger(LEDGERS.extra);
   document.querySelectorAll('.menu-link').forEach(button => button.classList.toggle('active', button.dataset.view === name));
 }
 document.getElementById('backToMap').addEventListener('click', () => showView('home'));
@@ -322,6 +330,15 @@ function initRouteMap() {
     maxZoom: 18,
     attribution: '&copy; OpenStreetMap contributors'
   }).addTo(routeMap);
+  routeMap.on('popupopen', e => {
+    const btn = e.popup.getElement() && e.popup.getElement().querySelector('.via-del');
+    if (!btn) return;
+    btn.onclick = async () => {
+      const i = Number(btn.dataset.i), removed = waypoints.splice(i, 1)[0];
+      routeMap.closePopup();
+      try { await drawRoute(false); } catch (err) { waypoints.splice(i, 0, removed); routeFail(err); await drawRoute(false).catch(() => {}); }
+    };
+  });
 }
 function coloredPin(colorClass) {
   return L.divIcon({
@@ -353,48 +370,224 @@ async function getRoadRoute(from, to) {
   }
   return data.routes[0];
 }
+// ===== Yo‘nalish: istalgancha nuqta + qo‘lda belgilanadigan (surib qo‘yiladigan) chegara nuqtalari =====
+let waypoints = [];            // {kind:'city'|'via', lat, lon, label, after, before}
+let pendingVias = [];          // oldingi saqlangan chegara nuqtalari
+const legCache = new Map();
+let legLayers = [], pointMarkers = [], drawSeq = 0, dragLeg = null;
+function addStopRow(value = '') {
+  const row = document.createElement('div');
+  row.className = 'stop-row';
+  row.innerHTML = '<input type="text" maxlength="120" placeholder="Oraliq nuqta (shahar)" autocomplete="off"><button type="button" class="stop-del" aria-label="Nuqtani o‘chirish">✕</button>';
+  row.querySelector('input').value = value;
+  row.querySelector('input').dataset.place = '1';
+  row.querySelector('.stop-del').addEventListener('click', () => row.remove());
+  document.getElementById('stopList').appendChild(row);
+}
+document.getElementById('addStopBtn').addEventListener('click', () => addStopRow());
+function legRoute(a, b) {
+  const key = `${a.lat.toFixed(5)},${a.lon.toFixed(5)};${b.lat.toFixed(5)},${b.lon.toFixed(5)}`;
+  if (!legCache.has(key)) legCache.set(key, getRoadRoute(a, b).catch(err => { legCache.delete(key); throw err; }));
+  return legCache.get(key);
+}
+function pointName(i) {
+  const w = waypoints[i];
+  if (w.kind !== 'via') return w.label;
+  const n = waypoints.slice(0, i + 1).filter(x => x.kind === 'via').length;
+  return waypoints.filter(x => x.kind === 'via').length > 1 ? `Chegara ${n}` : 'Chegara';
+}
+// ---- Davlatlar bo‘yicha masofa: yo‘l chizig‘i bo‘ylab davlat almashgan joylar topiladi ----
+const COUNTRY_SHORT = { uz: 'UZB', kz: 'KZ', kg: 'KG', tj: 'TJ', tm: 'TM', ru: 'RU', cn: 'Xitoy', tr: 'Turkiya', by: 'BY', az: 'AZ', ge: 'GE', am: 'AM', af: 'AF', ir: 'Eron', mn: 'MN', pl: 'PL', lt: 'LT', lv: 'LV', ee: 'EE', ua: 'UA', pk: 'PK', in: 'IN' };
+const geoCache = (() => { try { return JSON.parse(localStorage.getItem('furaGeo') || '{}'); } catch (e) { return {}; } })();
+let geoChain = Promise.resolve(), geoLast = 0;
+function countryAt(lat, lon) {
+  const key = lat.toFixed(2) + ',' + lon.toFixed(2);
+  if (geoCache[key] !== undefined) return Promise.resolve(geoCache[key]);
+  const job = geoChain.then(async () => {
+    if (geoCache[key] !== undefined) return geoCache[key];
+    const wait = Math.max(0, 1150 - (Date.now() - geoLast));        // ochiq geokoder: sekundiga 1 ta so‘rov
+    if (wait) await new Promise(r => setTimeout(r, wait));
+    geoLast = Date.now();
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=3&addressdetails=1&lat=${lat}&lon=${lon}`, { headers: { 'Accept-Language': 'en' } });
+    if (!res.ok) throw new Error('Davlat aniqlanmadi');
+    const j = await res.json();
+    const cc = (j.address && j.address.country_code) || '??';
+    geoCache[key] = cc;
+    try { localStorage.setItem('furaGeo', JSON.stringify(geoCache)); } catch (e) {}
+    return cc;
+  });
+  geoChain = job.catch(() => {});
+  return job;
+}
+function haversineM(a, b) {
+  const R = 6371000, rad = Math.PI / 180, dLat = (b[1] - a[1]) * rad, dLon = (b[0] - a[0]) * rad;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+async function splitByCountry(road) {
+  const c = road.geometry.coordinates, cum = [0];
+  for (let i = 1; i < c.length; i++) cum.push(cum[i - 1] + haversineM(c[i - 1], c[i]));
+  const total = cum[cum.length - 1] || 1, scale = road.distance / total, STEP = 120000;
+  const idx = [0]; let next = STEP;
+  for (let i = 1; i < c.length; i++) if (cum[i] >= next) { idx.push(i); next = cum[i] + STEP; }
+  if (idx[idx.length - 1] !== c.length - 1) idx.push(c.length - 1);
+  const names = [];
+  for (const i of idx) names.push(await countryAt(c[i][1], c[i][0]));
+  const out = new Map(), add = (m, cc) => out.set(cc, (out.get(cc) || 0) + m * scale);
+  async function seg(lo, clo, hi, chi) {
+    if (clo === chi) { add(cum[hi] - cum[lo], clo); return; }
+    if (hi - lo <= 1 || cum[hi] - cum[lo] <= 1500) { add((cum[hi] - cum[lo]) / 2, clo); add((cum[hi] - cum[lo]) / 2, chi); return; }
+    const mid = (lo + hi) >> 1, cm = await countryAt(c[mid][1], c[mid][0]);
+    await seg(lo, clo, mid, cm); await seg(mid, cm, hi, chi);
+  }
+  for (let k = 0; k < idx.length - 1; k++) await seg(idx[k], names[k], idx[k + 1], names[k + 1]);
+  return out;
+}
+const legSplitCache = new Map();
+function legSplit(road) { if (!legSplitCache.has(road)) legSplitCache.set(road, splitByCountry(road).catch(err => { legSplitCache.delete(road); throw err; })); return legSplitCache.get(road); }
+function renderRouteReport(roads, seq) {
+  if (!roads.length) return;
+  // Kiritilgan shaharlar orasidagi bo‘laklar (chegara belgilari shu bo‘lakning ichida)
+  const groups = [];
+  roads.forEach((r, i) => {
+    if (waypoints[i].kind === 'city') {
+      let j = i + 1; while (j < waypoints.length - 1 && waypoints[j].kind !== 'city') j++;
+      groups.push({ from: waypoints[i].label, to: waypoints[j].label, roads: [] });
+    }
+    groups[groups.length - 1].roads.push(r);
+  });
+  const total = roads.reduce((sum, r) => sum + r.distance, 0), time = roads.reduce((sum, r) => sum + r.duration, 0);
+  const cname = cc => COUNTRY_SHORT[cc] || (cc === '??' ? 'Noma’lum' : cc.toUpperCase());
+  const paint = () => {
+    const blocks = groups.map(g => {
+      let body;
+      if (g.err) body = `<div class="rr-wait">Davlatlar aniqlanmadi (internet yoki limit). Jami: ${formatDistance(g.roads.reduce((s, r) => s + r.distance, 0))}</div>`;
+      else if (!g.split) body = '<div class="rr-wait">Davlatlar bo‘yicha hisoblanmoqda...</div>';
+      else body = [...g.split].map(([cc, m]) => `<div class="rr-country"><span>${escapeHtml(cname(cc))}</span><b>${formatDistance(m)}</b></div>`).join('');
+      return `<div class="rr-block"><div class="rr-title">${escapeHtml(g.from)} → ${escapeHtml(g.to)}</div>${body}</div>`;
+    }).join('');
+    const html = `<div class="route-result big">${blocks}<div class="rr-total"><span>Obshiy km</span><b>${formatDistance(total)}</b></div>${(document.getElementById('cargoTons').value||'').trim()?`<div class="rr-total"><span>Yuk</span><b>${escapeHtml(document.getElementById('cargoTons').value.trim())} tonna</b></div>`:''}</div>`;
+    document.getElementById('routeMessage').innerHTML = html;
+    document.getElementById('savedRoute').innerHTML = html;
+  };
+  paint();
+  const cities = waypoints.filter(w => w.kind === 'city');
+  const cargo = document.getElementById('cargoInfo').value.trim();
+  const cargoTons = document.getElementById('cargoTons').value.trim();
+  lastRoute = { from: cities[0].label, to: cities[cities.length - 1].label, cargo, cargoTons, distance: total, duration: time,
+    stops: cities.slice(1, -1).map(w => w.label),
+    vias: waypoints.filter(w => w.kind === 'via').map(w => ({ lat: w.lat, lon: w.lon, after: w.after, before: w.before })) };
+  syncRouteFields(lastRoute.from, lastRoute.to);
+  setTruckValue('route', JSON.stringify(lastRoute));
+  document.getElementById('routeStatus').textContent = `${lastRoute.from} → ${lastRoute.to}`;
+  (async () => {
+    for (const g of groups) {
+      if (seq !== drawSeq) return;
+      try {
+        const merged = new Map();
+        for (const r of g.roads) for (const [cc, m] of await legSplit(r)) merged.set(cc, (merged.get(cc) || 0) + m);
+        g.split = merged;
+      } catch (e) { g.err = true; }
+      if (seq !== drawSeq) return;
+      paint();
+    }
+  })();
+}
+async function drawRoute(fit) {
+  initRouteMap();
+  const seq = ++drawSeq;
+  const roads = await Promise.all(waypoints.slice(0, -1).map((w, i) => legRoute(w, waypoints[i + 1])));
+  if (seq !== drawSeq) return;
+  legLayers.forEach(l => routeMap.removeLayer(l)); legLayers = [];
+  pointMarkers.forEach(m => routeMap.removeLayer(m)); pointMarkers = [];
+  roads.forEach((road, i) => {
+    const layer = L.geoJSON(road.geometry, { style: { color: '#2865f6', weight: 6, opacity: 0.85 } }).addTo(routeMap);
+    layer.on('mouseover', () => { if (!dragLeg) routeMap.dragging.disable(); });
+    layer.on('mouseout', () => { if (!dragLeg) routeMap.dragging.enable(); });
+    layer.on('mousedown', ev => startLegDrag(ev, i));
+    layer.eachLayer(l => l.getElement && l.getElement() && (l.getElement().style.cursor = 'grab'));
+    legLayers.push(layer);
+  });
+  waypoints.forEach((w, i) => {
+    const last = waypoints.length - 1;
+    const cls = w.kind === 'via' ? 'via' : i === 0 ? 'origin' : i === last ? 'destination' : 'stop';
+    const m = L.marker([w.lat, w.lon], { icon: coloredPin(cls), draggable: w.kind === 'via' }).addTo(routeMap);
+    if (w.kind === 'via') {
+      m.bindPopup(`<strong>${escapeHtml(pointName(i))}</strong><br><small>Suring yoki o‘chiring</small><br><button type="button" class="via-del" data-i="${i}">O‘chirish</button>`);
+      m.on('dragend', async () => {
+        const p = m.getLatLng(), old = { lat: w.lat, lon: w.lon };
+        w.lat = p.lat; w.lon = p.lng;
+        try { await drawRoute(false); } catch (err) { w.lat = old.lat; w.lon = old.lon; routeFail(err); await drawRoute(false).catch(() => {}); }
+      });
+    } else {
+      m.bindPopup(`<strong>${escapeHtml(w.label)}</strong>`);
+    }
+    pointMarkers.push(m);
+  });
+  if (fit) routeMap.fitBounds(L.featureGroup(legLayers).getBounds().pad(0.12), { maxZoom: 7 });
+  setTimeout(() => routeMap.invalidateSize(), 100);
+  renderRouteReport(roads, seq);
+}
+function routeFail(err) {
+  document.getElementById('routeMessage').textContent = (err && err.message) || 'Yo‘l topilmadi. Boshqa joyga qo‘ying.';
+}
+function startLegDrag(ev, i) {
+  if (dragLeg) return;
+  L.DomEvent.stop(ev);
+  const tmp = L.marker(ev.latlng, { icon: coloredPin('via'), interactive: false }).addTo(routeMap);
+  routeMap.dragging.disable();
+  routeMap.getContainer().style.cursor = 'grabbing';
+  dragLeg = { i, tmp, start: routeMap.latLngToContainerPoint(ev.latlng), moved: false };
+  routeMap.on('mousemove', onLegMove);
+  document.addEventListener('mouseup', endLegDrag, { once: true });
+}
+function onLegMove(e) {
+  dragLeg.tmp.setLatLng(e.latlng);
+  if (routeMap.latLngToContainerPoint(e.latlng).distanceTo(dragLeg.start) > 6) dragLeg.moved = true;
+}
+async function endLegDrag() {
+  const d = dragLeg; dragLeg = null;
+  routeMap.off('mousemove', onLegMove);
+  routeMap.dragging.enable();
+  routeMap.getContainer().style.cursor = '';
+  const ll = d.tmp.getLatLng(); routeMap.removeLayer(d.tmp);
+  if (!d.moved) return;
+  let after = '', before = '';
+  for (let k = d.i; k >= 0; k--) if (waypoints[k].kind === 'city') { after = waypoints[k].label; break; }
+  for (let k = d.i + 1; k < waypoints.length; k++) if (waypoints[k].kind === 'city') { before = waypoints[k].label; break; }
+  waypoints.splice(d.i + 1, 0, { kind: 'via', lat: ll.lat, lon: ll.lng, label: 'Chegara', after, before });
+  try { await drawRoute(false); }
+  catch (err) { waypoints.splice(d.i + 1, 1); routeFail(err); await drawRoute(false).catch(() => {}); }
+}
 routeForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const fromName = document.getElementById('fromCity').value.trim();
   const toName = document.getElementById('toCity').value.trim();
-  const cargo = document.getElementById('cargoInfo').value.trim();
+  const stops = [...document.querySelectorAll('#stopList input')].map(i => i.value.trim()).filter(Boolean);
   if (!fromName || !toName) return;
-
+  const names = [fromName, ...stops, toName];
   const message = document.getElementById('routeMessage');
   message.textContent = 'Shaharlar qidirilmoqda va yo‘l masofasi hisoblanmoqda...';
   const submitButton = routeForm.querySelector('button[type="submit"]');
   submitButton.disabled = true;
   submitButton.style.opacity = '.7';
-
   try {
     initRouteMap();
-    const from = await findCity(fromName);
-    // Pause briefly between geocoding requests to be polite to the public geocoder.
-    await new Promise(resolve => setTimeout(resolve, 1100));
-    const to = await findCity(toName);
-    const road = await getRoadRoute(from, to);
-
-    if (originMarker) routeMap.removeLayer(originMarker);
-    if (destinationMarker) routeMap.removeLayer(destinationMarker);
-    if (routeLine) routeMap.removeLayer(routeLine);
-
-    originMarker = L.marker([from.lat, from.lon], { icon: coloredPin('origin') })
-      .addTo(routeMap).bindPopup(`<strong style="color:#1674ff">Boshlanish:</strong> ${escapeHtml(fromName)}`);
-    destinationMarker = L.marker([to.lat, to.lon], { icon: coloredPin('destination') })
-      .addTo(routeMap).bindPopup(`<strong style="color:#f04452">Manzil:</strong> ${escapeHtml(toName)}`);
-    routeLine = L.geoJSON(road.geometry, {
-      style: { color: '#2865f6', weight: 5, opacity: 0.85 }
-    }).addTo(routeMap);
-    routeMap.fitBounds(routeLine.getBounds().pad(0.12), { maxZoom: 7 });
-    setTimeout(() => routeMap.invalidateSize(), 100);
-
-    lastRoute = { from: fromName, to: toName, cargo, distance: road.distance, duration: road.duration };
-    syncRouteFields(fromName,toName);
-    setTruckValue('route',JSON.stringify(lastRoute));
-    document.getElementById('largeMapLink').href = `https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${from.lat}%2C${from.lon}%3B${to.lat}%2C${to.lon}`;
-    document.getElementById('routeStatus').textContent = `${fromName} → ${toName}`;
-    message.innerHTML = `<div class="route-result"><strong><span style="color:#1674ff">● ${escapeHtml(fromName)}</span> → <span style="color:#f04452">● ${escapeHtml(toName)}</span></strong><p><b>Yo‘l masofasi:</b> ${formatDistance(road.distance)}</p><p><b>Taxminiy haydash vaqti:</b> ${Math.round(road.duration / 3600 * 10) / 10} soat</p>${cargo ? `<p><b>Yuk:</b> ${escapeHtml(cargo)}</p>` : ''}<small>Masofa avtomobil yo‘li bo‘yicha taxminiy hisoblanadi.</small></div>`;
-    document.getElementById('savedRoute').innerHTML = `<strong style="color:#1674ff">● ${escapeHtml(fromName)}</strong> → <strong style="color:#f04452">● ${escapeHtml(toName)}</strong><p><b>Masofa:</b> ${formatDistance(road.distance)}</p><p><b>Taxminiy vaqt:</b> ${Math.round(road.duration / 3600 * 10) / 10} soat</p>${cargo ? '<p>Yuk: ' + escapeHtml(cargo) + '</p>' : ''}`;
+    const cities = [];
+    for (let k = 0; k < names.length; k++) {
+      if (k) await new Promise(resolve => setTimeout(resolve, 1100));   // ochiq geokoderga ozgina tanaffus
+      const c = await findCity(names[k]);
+      cities.push({ kind: 'city', lat: c.lat, lon: c.lon, label: names[k] });
+    }
+    const oldVias = [...waypoints.filter(w => w.kind === 'via'), ...pendingVias]; pendingVias = [];
+    const next = [];
+    cities.forEach((c, k) => {
+      next.push(c);
+      if (k < cities.length - 1) oldVias.filter(v => v.after === c.label && v.before === cities[k + 1].label)
+        .forEach(v => next.push({ kind: 'via', lat: v.lat, lon: v.lon, label: 'Chegara', after: v.after, before: v.before }));
+    });
+    const prev = waypoints; waypoints = next;
+    try { await drawRoute(true); } catch (err) { waypoints = prev; throw err; }
   } catch (error) {
     message.textContent = error.message || 'Xatolik yuz berdi. Internet aloqasini tekshirib qayta urinib ko‘ring.';
   } finally {
@@ -428,7 +621,7 @@ function dateToLocalInput(d){return `${d.getFullYear()}-${String(d.getMonth()+1)
 function setTodayIfEmpty(id){const e=document.getElementById(id);if(e&&!e.value)e.value=dateToLocalInput(new Date())}
 function convertMoney(amount,currency,r){if(!r[currency]||!r.UZS)throw Error('Tanlangan valyuta kursi mavjud emas.');const usd=Number(amount)/r[currency];return {usd,uzs:usd*r.UZS}}
 function previewMoney(a,c,p){const amount=Number(document.getElementById(a).value),cur=document.getElementById(c).value,out=document.getElementById(p);if(!amount||amount<=0){out.textContent='Dollar va so‘mdagi qiymat kurs asosida chiqadi.';return}getRates().then(r=>{const x=convertMoney(amount,cur,r);out.textContent=`≈ ${fmtMoney(x.usd,'USD')} · ${fmtMoney(x.uzs,'UZS')} (kurs: ${ratesDate.slice(0,16)})`}).catch(()=>out.textContent='Kursni olish uchun internetni tekshiring.')}
-[['dieselPrice','dieselCurrency','dieselConversion'],['cargoPrice','cargoCurrency','cargoConversion'],['platonAmount','platonCurrency','platonConversion']].forEach(([a,c,p])=>{document.getElementById(a).addEventListener('input',()=>previewMoney(a,c,p));document.getElementById(c).addEventListener('change',()=>previewMoney(a,c,p))});
+[['dieselPrice','dieselCurrency','dieselConversion'],['platonAmount','platonCurrency','platonConversion']].forEach(([a,c,p])=>{document.getElementById(a).addEventListener('input',()=>previewMoney(a,c,p));document.getElementById(c).addEventListener('change',()=>previewMoney(a,c,p))});
 ['dieselDate','cargoDate','platonDate'].forEach(setTodayIfEmpty);
 const dieselLitersEl=document.getElementById('dieselLiters'), dieselUnitEl=document.getElementById('dieselUnitPrice'), dieselTotalEl=document.getElementById('dieselTotalPreview');
 function calcDieselTotal(){
@@ -464,6 +657,7 @@ document.querySelectorAll('.overall-category-form').forEach(form=>{
   });
 });
 function renderRouteCargo(){
+  try{const c=Number(getTruckValue('currentReysNo')||1);if(legTrip!==c){legTrip=c;legState.clear();loadLegState();renderLegs();}}catch(e){}
   const box=document.getElementById('routeCargoPrice'); if(!box) return;
   const cur=Number(getTruckValue('currentReysNo')||1);
   const recs=readExpense('furaCargoExpenses').filter(x=>Number(x.trip||cur)===cur);
@@ -472,7 +666,7 @@ function renderRouteCargo(){
   box.innerHTML='<b>Yuk narxi</b>'+recs.map(x=>`<p>${escapeHtml(String(x.from||'—'))} → ${escapeHtml(String(x.to||'—'))}: ${escapeHtml(fmtMoney(x.amount,x.currency))} (≈ ${escapeHtml(fmtMoney(x.amountUsd,'USD'))}) · ${escapeHtml(String(x.date||''))}</p>`).join('')+`<p><b>Jami yuk narxi:</b> ${escapeHtml(fmtMoney(total,'USD'))}</p>`;
 }
 function usdValue(x){return Number(x.amountUsd??(x.currency==='USD'?x.amount:0))||0;}
-const CAT_ORDER=['Remont','Yeb-ichish','Shafyor oyligi','Solyarka (dizel)','Platon','Xitoy xarajatlari','To‘lovlar'];
+const CAT_ORDER=['Remont','Yeb-ichish','Shafyor oyligi','Solyarka (dizel)','Platon','Xitoy xarajatlari','To‘lovlar','Naxt pul','Perexod','Adblok','Qo‘shimcha rasxod'];
 function breakdownHtml(list){
   const sums={};CAT_ORDER.forEach(c=>sums[c]=0);
   list.forEach(x=>{sums[x.cat]=(sums[x.cat]||0)+x.usd});
@@ -485,7 +679,7 @@ function collectTripFinance(){
   const add=(cat,arr)=>arr.forEach(x=>costList.push({cat,trip:Number(x.trip||0),usd:usdValue(x)}));
   add('Remont',readRepairCosts().map(x=>({...x,currency:'USD',amountUsd:Number(x.amount)||0})));
   add('Solyarka (dizel)',readExpense('furaDieselExpenses'));add('Platon',readExpense('furaPlatonExpenses'));
-  add('Shafyor oyligi',readExpense('furaSalaryExpenses'));add('Xitoy xarajatlari',readExpense('furaChinaExpenses'));add('To‘lovlar',readExpense('furaPaymentExpenses'));
+  add('Shafyor oyligi',readExpense('furaSalaryExpenses'));add('Xitoy xarajatlari',readExpense('furaChinaExpenses'));add('To‘lovlar',readExpense('furaPaymentExpenses'));add('Naxt pul',readExpense('furaCashExpenses'));add('Perexod',readExpense('furaTransitExpenses'));add('Adblok',readExpense('furaAdblueExpenses'));add('Qo‘shimcha rasxod',readExpense('furaExtraExpenses'));
   readExpense('furaOverallExpenses').filter(x=>x.category).forEach(x=>costList.push({cat:x.category,trip:Number(x.trip||0),usd:usdValue(x)}));
   return {cargo,costList};
 }
@@ -639,6 +833,46 @@ function renderAdblue(){
   const rows=recs.map(x=>`<tr><td>${escapeHtml(x.date||'')}</td><td>${escapeHtml(x.endDate||'—')}<span class="report-subline">${escapeHtml(left(x))}</span></td><td>${Number(x.liters).toLocaleString('uz-UZ')} litr</td><td>${escapeHtml([x.country,x.place].filter(Boolean).join(' · ')||'—')}</td><td><strong>${escapeHtml(fmtMoney(x.amount,x.currency))}</strong><span class="report-subline">≈ ${escapeHtml(fmtMoney(x.amountUsd,'USD'))}</span></td><td><button type="button" class="report-btn adb-del" data-id="${escapeHtml(String(x.savedAt))}">O‘chirish</button></td></tr>`).join('');
   box.innerHTML=`<div class="report-table-wrap"><table class="report-table"><thead><tr><th>Quyilgan</th><th>Tugaydi</th><th>Miqdor</th><th>Qayerda</th><th>Narxi</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="report-total">Jami: ${lit.toLocaleString('uz-UZ')} litr · $${usd.toFixed(2)}</div>`;
 }
+// ===== Naxt pul va Perexod =====
+const LEDGERS={
+  cash:{key:'furaCashExpenses',form:'cashForm',amount:'cashAmount',cur:'cashCurrency',conv:'cashConversion',date:'cashDate',saved:'cashSaved',report:'cashReport',bind:'cashPlace',
+    extra:()=>({place:document.getElementById('cashPlace').value.trim().slice(0,120),note:document.getElementById('cashNote').value.trim().slice(0,200)}),
+    head:['Qayerda','Summa','Izoh','Sana'],row:x=>[`<strong>${escapeHtml(x.place||'—')}</strong>`,moneyCell(x),escapeHtml(x.note||'—'),escapeHtml(x.date||'')],empty:'Hozircha naxt pul yozuvi yo‘q.'},
+  extra:{key:'furaExtraExpenses',form:'extraForm',amount:'extraAmount',cur:'extraCurrency',conv:'extraConversion',date:'extraDate',saved:'extraSaved',report:'extraReport',bind:'extraPlace',
+    extra:()=>({place:document.getElementById('extraPlace').value.trim().slice(0,120),note:document.getElementById('extraNote').value.trim().slice(0,200)}),
+    head:['Qaysi davlatda','Summa','Izoh','Sana'],row:x=>[`<strong>${escapeHtml(x.place||'—')}</strong>`,moneyCell(x),escapeHtml(x.note||'—'),escapeHtml(x.date||'')],empty:'Hozircha qo‘shimcha rasxod yo‘q.'},
+  transit:{key:'furaTransitExpenses',form:'transitForm',amount:'transitAmount',cur:'transitCurrency',conv:'transitConversion',date:'transitDate',saved:'transitSaved',report:'transitReport',bind:'transitFrom',
+    extra:()=>({from:document.getElementById('transitFrom').value.trim().slice(0,120),to:document.getElementById('transitTo').value.trim().slice(0,120)}),
+    head:['Qayerdan','Qayerga','Summa','Sana'],row:x=>[`<strong>${escapeHtml(x.from||'—')}</strong>`,`<strong>${escapeHtml(x.to||'—')}</strong>`,moneyCell(x),escapeHtml(x.date||'')],empty:'Hozircha perexod yozuvi yo‘q.'}
+};
+function moneyCell(x){return `<strong>${escapeHtml(fmtMoney(x.amount,x.currency))}</strong><span class="report-subline">≈ ${escapeHtml(fmtMoney(x.amountUsd,'USD'))}</span>`}
+function renderLedger(c){
+  const box=document.getElementById(c.report); if(!box) return;
+  const recs=readExpense(c.key);
+  if(!recs.length){box.innerHTML=`<div class="empty-report">${c.empty}</div>`;return;}
+  const by={};recs.forEach(x=>{const k=safeCur(x.currency)||'USD';by[k]=(by[k]||0)+(Number(x.amount)||0)});
+  const usd=recs.reduce((sum,x)=>sum+usdValue(x),0);
+  const rows=recs.map((x,i)=>`<tr>${c.row(x).map(v=>`<td>${v}</td>`).join('')}<td><button type="button" class="report-btn ledger-del" data-i="${i}">O‘chirish</button></td></tr>`).join('');
+  box.innerHTML=`<div class="report-table-wrap"><table class="report-table"><thead><tr>${c.head.map(t=>`<th>${t}</th>`).join('')}<th></th></tr></thead><tbody>${rows}</tbody></table></div><div class="report-total">Valyutalar bo‘yicha: ${Object.entries(by).map(([k,v])=>escapeHtml(fmtMoney(v,k))).join(' · ')}<br>Jami dollarda: $${usd.toFixed(2)}</div>`;
+}
+Object.values(LEDGERS).forEach(c=>{
+  fillCurrencySelect(c.cur);
+  document.getElementById(c.amount)?.addEventListener('input',()=>previewMoney(c.amount,c.cur,c.conv));
+  document.getElementById(c.cur)?.addEventListener('change',()=>previewMoney(c.amount,c.cur,c.conv));
+  bindCountryCurrency(document.getElementById(c.bind),document.getElementById(c.cur));
+  setTodayIfEmpty(c.date);
+  document.getElementById(c.form)?.addEventListener('submit',async e=>{
+    e.preventDefault();
+    await storeMoney(e.target,c.amount,c.cur,c.date,c.key,c.extra,c.saved);
+    renderLedger(c);
+  });
+  document.getElementById(c.report)?.addEventListener('click',e=>{
+    const btn=e.target.closest('.ledger-del'); if(!btn) return;
+    if(!confirm('Bu yozuvni o‘chirasizmi?')) return;
+    const arr=readExpense(c.key);arr.splice(Number(btn.dataset.i),1);setTruckValue(c.key,JSON.stringify(arr));
+    renderLedger(c);
+  });
+});
 function renderPayments(){
   const box=document.getElementById('paymentReport'); if(!box) return;
   const recs=readExpense('furaPaymentExpenses');
@@ -683,13 +917,13 @@ function renderOverall(){
   document.getElementById('overallSummary').innerHTML=`${fuelHtml}<h3>Asl valyutalar bo‘yicha sarflangan jami</h3><div class="overall-currency-totals">${Object.entries(grouped).map(([c,n])=>`<p><b>${escapeHtml(c)}:</b> ${n.toLocaleString('uz-UZ')}</p>`).join('')||'<p>Hozircha xarajat yo‘q.</p>'}</div>`;
   // Har bir reys: yuk narxi daromad, qolgan saqlangan yozuvlar xarajat hisoblanadi.
   const tripIds=new Set();
-  [...cargo,...diesel,...platon,...salary,...china,...manual,...repairs,...readExpense('furaPaymentExpenses')].forEach(x=>{const n=Number(x.trip||0);if(n>0)tripIds.add(n)});
+  [...cargo,...diesel,...platon,...salary,...china,...manual,...repairs,...readExpense('furaPaymentExpenses'),...readExpense('furaCashExpenses'),...readExpense('furaTransitExpenses'),...readExpense('furaAdblueExpenses'),...readExpense('furaExtraExpenses')].forEach(x=>{const n=Number(x.trip||0);if(n>0)tripIds.add(n)});
   readTrips().forEach(x=>tripIds.add(Number(x.reysNo)));
   const currentReysNo=Number(getTruckValue('currentReysNo')||1);
   const ids=[...tripIds].filter(n=>n===currentReysNo);
   const costList=[];
   const addCost=(cat,arr)=>arr.forEach(x=>costList.push({cat,trip:Number(x.trip||0),usd:usdValue(x)}));
-  addCost('Remont',repairs);addCost('Solyarka (dizel)',diesel);addCost('Platon',platon);addCost('Shafyor oyligi',salary);addCost('Xitoy xarajatlari',china);addCost('To‘lovlar',readExpense('furaPaymentExpenses'));
+  addCost('Remont',repairs);addCost('Solyarka (dizel)',diesel);addCost('Platon',platon);addCost('Shafyor oyligi',salary);addCost('Xitoy xarajatlari',china);addCost('To‘lovlar',readExpense('furaPaymentExpenses'));addCost('Naxt pul',readExpense('furaCashExpenses'));addCost('Perexod',readExpense('furaTransitExpenses'));addCost('Adblok',readExpense('furaAdblueExpenses'));addCost('Qo‘shimcha rasxod',readExpense('furaExtraExpenses'));
   manual.filter(x=>x.category).forEach(x=>costList.push({cat:x.category,trip:Number(x.trip||0),usd:usdValue(x)}));
   const tripRows=ids.map(n=>{
     const revenue=cargo.filter(x=>Number(x.trip||0)===n).reduce((sum,x)=>sum+usdValue(x),0);
@@ -709,11 +943,101 @@ const chinaTypeInput=document.getElementById('chinaType'),chinaStayFields=docume
 }
 function renderChina(){const a=JSON.parse(getTruckValue('furaChinaExpenses')||'[]');const sums={};a.forEach(x=>sums[x.currency]=(sums[x.currency]||0)+Number(x.amount||0));document.getElementById('chinaReport').innerHTML='<h3>Xitoy bo‘yicha jami</h3>'+Object.entries(sums).map(([c,n])=>`<p>${escapeHtml(c)}: ${n.toLocaleString('uz-UZ')}</p>`).join('')+`<p><b>Jami dollarda: $${a.reduce((sum,x)=>sum+usdValue(x),0).toFixed(2)}</b></p>`+a.map(x=>`<p><b>${escapeHtml(x.type)}</b> — ${escapeHtml(String(x.amount))} ${escapeHtml(safeCur(x.currency))}; kirish: ${escapeHtml(x.checkIn||'—')}; chiqish: ${escapeHtml(x.checkOut||'—')}; ${escapeHtml(x.note||'')}</p>`).join('');}
 async function storeMoney(form,amountId,currencyId,dateId,key,extra,feedbackId){const amount=Number(document.getElementById(amountId).value),currency=document.getElementById(currencyId).value,date=document.getElementById(dateId).value,btn=form.querySelector('button[type="submit"]');btn.disabled=true;try{const r=await getRates(),x=convertMoney(amount,currency,r);saveExpense(key,{...extra(),amount,currency,date,amountUsd:x.usd,amountUzs:x.uzs,rateDate:ratesDate,savedAt:new Date().toISOString()});if(typeof renderRouteCargo==='function')renderRouteCargo();document.getElementById(feedbackId).textContent=`Saqlandi: ${fmtMoney(amount,currency)} ≈ ${fmtMoney(x.usd,'USD')} · ${fmtMoney(x.uzs,'UZS')}.`;form.reset();setTodayIfEmpty(dateId);previewMoney(amountId,currencyId,currencyId.replace('Currency','Conversion'))}catch(e){document.getElementById(feedbackId).textContent=e.message||'Kursni olishda xatolik. Internetni tekshiring.'}finally{btn.disabled=false}}
-document.getElementById('dieselForm').addEventListener('submit',e=>{e.preventDefault();storeMoney(e.target,'dieselPrice','dieselCurrency','dieselDate','furaDieselExpenses',()=>({liters:Number(document.getElementById('dieselLiters').value),location:document.getElementById('dieselLocation').value.trim()}),'dieselSaved')});
-document.getElementById('cargoForm').addEventListener('submit',e=>{e.preventDefault();storeMoney(e.target,'cargoPrice','cargoCurrency','cargoDate','furaCargoExpenses',()=>({from:document.getElementById('cargoFrom').value.trim(),to:document.getElementById('cargoTo').value.trim()}),'cargoSaved')});
+document.getElementById('dieselForm').addEventListener('submit',e=>{e.preventDefault();storeMoney(e.target,'dieselPrice','dieselCurrency','dieselDate','furaDieselExpenses',()=>({liters:Number(document.getElementById('dieselLiters').value),location:document.getElementById('dieselLocation').value.trim()}),'fuelSaved')});
+// ===== Yuk narxi: har bir yo‘nalish bo‘lagi (qayerdan → qayerga) uchun alohida =====
+const legState = new Map();   // kalit -> {from,to,amount,currency,manual}
+let legTrip = null;
+const legKey = (a, b) => normPlace(a) + '|' + normPlace(b);
+function routePairs() {
+  const names = [document.getElementById('fromCity').value.trim(), ...[...document.querySelectorAll('#stopList input')].map(i => i.value.trim()), document.getElementById('toCity').value.trim()].filter(Boolean);
+  const pairs = []; for (let i = 0; i < names.length - 1; i++) pairs.push([names[i], names[i + 1]]);
+  return pairs;
+}
+function loadLegState() {
+  const cur = Number(getTruckValue('currentReysNo') || 1);
+  readExpense('furaCargoExpenses').filter(x => x.leg && Number(x.trip || cur) === cur).forEach(x => {
+    const k = x.manual ? 'm' + x.savedAt : legKey(x.from, x.to);
+    if (!legState.has(k)) legState.set(k, { from: x.from, to: x.to, amount: x.amount, currency: x.currency, manual: !!x.manual });
+  });
+}
+function currentLegRows() {
+  const rows = [], seen = new Set();
+  routePairs().forEach(([a, b]) => {
+    const k = legKey(a, b); if (seen.has(k)) return; seen.add(k);
+    const c = currencyForPlace(a);
+    rows.push([k, legState.get(k) || { from: a, to: b, amount: '', currency: CURRENCIES[c] ? c : 'USD', manual: false }]);
+  });
+  legState.forEach((r, k) => { if (r.manual) rows.push([k, r]); });
+  return rows;
+}
+function legRowHtml(k, r) {
+  const opts = Object.entries(CURRENCIES).map(([c, l]) => `<option value="${c}"${c === r.currency ? ' selected' : ''}>${escapeHtml(l)}</option>`).join('');
+  const title = r.manual
+    ? `<div class="leg-manual"><input class="leg-from" data-place="1" type="text" placeholder="Qayerdan" value="${escapeHtml(r.from)}" maxlength="120" autocomplete="off"><input class="leg-to" data-place="1" type="text" placeholder="Qayerga" value="${escapeHtml(r.to)}" maxlength="120" autocomplete="off"><button type="button" class="stop-del leg-del" aria-label="O‘chirish">✕</button></div>`
+    : `<div class="leg-title">${escapeHtml(r.from)} → ${escapeHtml(r.to)}</div>`;
+  return `<div class="leg-row" data-key="${escapeHtml(k)}">${title}<div class="money-input-row"><input class="leg-amount" type="number" min="0" step="0.01" placeholder="Yuk narxi" value="${r.amount === '' || r.amount == null ? '' : escapeHtml(String(r.amount))}"><select class="leg-cur">${opts}</select></div></div>`;
+}
+function renderLegs() {
+  const rows = currentLegRows();
+  const route = document.getElementById('legPrices'), cargo = document.getElementById('cargoLegRows');
+  if (route) route.innerHTML = rows.filter(([k, r]) => !r.manual).length ? '<label class="leg-head">Har bir bo‘lak uchun yuk narxi</label>' + rows.filter(([k, r]) => !r.manual).map(([k, r]) => legRowHtml(k, r)).join('') : '';
+  if (cargo) cargo.innerHTML = rows.length ? rows.map(([k, r]) => legRowHtml(k, r)).join('') : '<p class="garage-muted">Asosiy joyda shaharlarni kiriting yoki “Yana yuk qo‘shish” ni bosing.</p>';
+}
+let legTimer = null;
+function scheduleLegs() { clearTimeout(legTimer); legTimer = setTimeout(renderLegs, 200); }
+function mirrorLeg(k, cls, value) {
+  document.querySelectorAll('.leg-row').forEach(row => { if (row.dataset.key === k) { const el = row.querySelector(cls); if (el && el.value !== value) el.value = value; } });
+}
+['legPrices', 'cargoLegRows'].forEach(id => {
+  const host = document.getElementById(id); if (!host) return;
+  host.addEventListener('input', e => {
+    const row = e.target.closest('.leg-row'); if (!row) return;
+    const k = row.dataset.key, rows = new Map(currentLegRows());
+    const r = legState.get(k) || { ...rows.get(k) };
+    if (e.target.classList.contains('leg-amount')) { r.amount = e.target.value; legState.set(k, r); mirrorLeg(k, '.leg-amount', e.target.value); }
+    else if (e.target.classList.contains('leg-from')) { r.from = e.target.value.trim(); legState.set(k, r); mirrorLeg(k, '.leg-from', e.target.value); }
+    else if (e.target.classList.contains('leg-to')) { r.to = e.target.value.trim(); legState.set(k, r); mirrorLeg(k, '.leg-to', e.target.value); }
+  });
+  host.addEventListener('change', e => {
+    if (!e.target.classList.contains('leg-cur')) return;
+    const row = e.target.closest('.leg-row'), k = row.dataset.key, rows = new Map(currentLegRows());
+    const r = legState.get(k) || { ...rows.get(k) }; r.currency = e.target.value; legState.set(k, r); mirrorLeg(k, '.leg-cur', e.target.value);
+  });
+  host.addEventListener('click', e => {
+    const del = e.target.closest('.leg-del'); if (!del) return;
+    legState.delete(del.closest('.leg-row').dataset.key); renderLegs();
+  });
+});
+['fromCity', 'toCity'].forEach(id => document.getElementById(id).addEventListener('input', scheduleLegs));
+document.getElementById('stopList').addEventListener('input', scheduleLegs);
+document.getElementById('addStopBtn').addEventListener('click', scheduleLegs);
+document.getElementById('addCargoRow').addEventListener('click', () => {
+  legState.set('m' + Date.now(), { from: '', to: '', amount: '', currency: 'USD', manual: true }); renderLegs();
+});
+async function saveLegPrices(feedbackId) {
+  const fb = document.getElementById(feedbackId);
+  const rows = currentLegRows().filter(([k, r]) => Number(r.amount) > 0 && r.from && r.to);
+  const cur = Number(getTruckValue('currentReysNo') || 1);
+  try {
+    const rates = rows.length ? await getRates() : null;
+    const keep = readExpense('furaCargoExpenses').filter(x => !(x.leg && Number(x.trip || cur) === cur));
+    const date = document.getElementById('cargoDate').value || dateToLocalInput(new Date());
+    const now = Date.now();
+    const fresh = rows.map(([k, r], i) => { const amount = Number(r.amount), x = convertMoney(amount, r.currency, rates);
+      return { from: r.from, to: r.to, amount, currency: r.currency, date, amountUsd: x.usd, amountUzs: x.uzs, rateDate: ratesDate, savedAt: new Date(now + i).toISOString(), trip: cur, leg: true, manual: !!r.manual }; });
+    setTruckValue('furaCargoExpenses', JSON.stringify([...fresh, ...keep]));
+    legState.clear(); loadLegState();
+    renderRouteCargo(); if (typeof renderOverall === 'function') renderOverall();
+    const usd = fresh.reduce((sum, x) => sum + x.amountUsd, 0);
+    if (fb) fb.textContent = rows.length ? `Saqlandi: ${fresh.length} ta bo‘lak, jami ≈ ${fmtMoney(usd, 'USD')}.` : 'Yuk narxi kiritilmadi.';
+    renderLegs();
+  } catch (e) { if (fb) fb.textContent = e.message || 'Kursni olishda xatolik. Internetni tekshiring.'; }
+}
+document.getElementById('cargoForm').addEventListener('submit', e => { e.preventDefault(); saveLegPrices('cargoSaved'); });
+
 document.getElementById('platonForm').addEventListener('submit',e=>{e.preventDefault();storeMoney(e.target,'platonAmount','platonCurrency','platonDate','furaPlatonExpenses',()=>({location:document.getElementById('platonLocation').value.trim()}),'dieselSaved')});
 ['China','Russia'].forEach(country=>{const lower=country.toLowerCase(),form=document.getElementById('platon'+country+'Form');setTodayIfEmpty('platon'+country+'Date');form?.addEventListener('submit',async e=>{e.preventDefault();const amount=Number(document.getElementById('platon'+country+'Amount').value),currency=document.getElementById('platon'+country+'Currency').value;try{const r=await getRates(),x=convertMoney(amount,currency,r);saveExpense('furaPlatonExpenses',{location:document.getElementById('platon'+country+'Location').value.trim(),country,amount,currency,date:document.getElementById('platon'+country+'Date').value,amountUsd:x.usd,amountUzs:x.uzs,rateDate:ratesDate,savedAt:new Date().toISOString()});e.target.reset();setTodayIfEmpty('platon'+country+'Date');alert(country==='China'?'Xitoy Platon to‘lovi saqlandi.':'Rossiya Platon to‘lovi saqlandi.')}catch(err){alert('Valyuta kursini olishda xatolik.')}})});
-document.querySelectorAll('[data-report]').forEach(b=>b.addEventListener('click',()=>renderExpenseReport(b.dataset.report)));document.getElementById('reportTable').addEventListener('click',e=>{
+document.querySelectorAll('[data-report]').forEach(b=>b.addEventListener('click',()=>{const host=b.closest('.expense-page'),p=document.getElementById('expenseReport');if(host&&p&&p.parentElement!==host)host.appendChild(p);renderExpenseReport(b.dataset.report)}));document.getElementById('reportTable').addEventListener('click',e=>{
   const btn=e.target.closest('.rep-del'); if(!btn) return;
   if(!confirm('Bu yozuvni o‘chirasizmi?')) return;
   const key=currentReportType==='salary'?'furaSalaryExpenses':currentReportType==='diesel'?'furaDieselExpenses':'furaPlatonExpenses';
@@ -976,20 +1300,63 @@ let salaryRouteCount=1;document.getElementById('addSalaryRoute')?.addEventListen
   }
   selector.value=localStorage.getItem('furaLanguage')||'uz';
   selector.addEventListener('change',()=>applyLanguage(selector.value));
-  applyLanguage(selector.value); 
-  
+  applyLanguage(selector.value);
   // Keep translated page heading when user changes dashboard section.
   document.querySelectorAll('.menu-link').forEach(el=>el.addEventListener('click',()=>{
     const lang=selector.value; const t=translations[lang]||translations.uz;
     if(t[el.dataset.view]) document.getElementById('pageTitle').textContent=t[el.dataset.view];
   }));
-})();      
+})();
 
-    
+
 // Remont boxlariga: davlat va jihoz qayerga o‘rnatilgani
 (function addRepairWhereInputs(){
   const block=p=>`<label for="${p}RepCountry">Qaysi davlatda?</label><input id="${p}RepCountry" type="text" list="countryList" placeholder="Masalan: Rossiya" maxlength="60" autocomplete="off"><label for="${p}RepPlace">Qayerga o‘rnatildi / qo‘yildi?</label><input id="${p}RepPlace" type="text" placeholder="Masalan: old g‘ildirak, Moskva servis" maxlength="120" autocomplete="off">`;
   [['kalodForm','kalod'],['aftolForm','aftol'],['smaskaForm','smaska']].forEach(([f,p])=>{const form=document.getElementById(f);const btn=form&&form.querySelector('button[type="submit"],button:not([type])');if(btn)btn.insertAdjacentHTML('beforebegin',block(p))});
   const oilBtn=document.getElementById('oilResetBtn');if(oilBtn)oilBtn.insertAdjacentHTML('beforebegin',block('oil'));
   const adbPlace=document.getElementById('adbPlace');if(adbPlace){const lab=document.querySelector('label[for="adbPlace"]');lab?.insertAdjacentHTML('beforebegin','<label for="adbCountry">Qaysi davlatda?</label><input id="adbCountry" type="text" list="countryList" placeholder="Masalan: Rossiya" maxlength="60" autocomplete="off">')}
+})();
+
+
+// ===== Joy nomlari uchun podskazka: "n" / "nam" yozilsa Namangan chiqadi =====
+(function placeSuggest(){
+  try{
+    const items=new Map();   // normalizatsiyalangan nom -> {name, country}
+    const nice=k=>k.replace(/(^|\s)([a-z])/g,(m,a,b)=>a+b.toUpperCase());
+    const countries=new Set(Object.values(COUNTRY_BY_CUR));
+    [...document.querySelectorAll('#countryList option')].forEach(o=>countries.add(o.value));
+    countries.forEach(c=>items.set(normPlace(c),{name:c,country:'Davlat'}));
+    PLACE_CURRENCY.forEach(([code,keys])=>{
+      const country=COUNTRY_BY_CUR[code]||code;
+      keys.forEach(k=>{ if(!/^[a-z0-9 ]+$/.test(k)||items.has(k)) return; items.set(k,{name:nice(k),country}); });
+    });
+    const list=[...items.entries()].map(([key,v])=>({key,words:key.split(' '),...v})).sort((a,b)=>a.name.localeCompare(b.name,'uz'));
+    const box=document.createElement('div');box.id='placeSuggest';box.className='place-suggest hidden';document.body.appendChild(box);
+    let target=null,shown=[],active=-1;
+    const hide=()=>{box.classList.add('hidden');shown=[];active=-1};
+    const place=()=>{const r=target.getBoundingClientRect();box.style.left=(r.left+window.scrollX)+'px';box.style.top=(r.bottom+window.scrollY+2)+'px';box.style.width=r.width+'px'};
+    const render=()=>{box.innerHTML=shown.map((x,i)=>`<div class="ps-item${i===active?' active':''}" data-i="${i}"><b>${escapeHtml(x.name)}</b><small>${escapeHtml(x.country)}</small></div>`).join('');};
+    function pick(i){const x=shown[i];if(!x||!target)return;target.value=x.name;hide();target.dispatchEvent(new Event('input',{bubbles:true}));target.dispatchEvent(new Event('change',{bubbles:true}));}
+    document.addEventListener('input',e=>{
+      const el=e.target;if(!el||!el.dataset||el.dataset.place===undefined||e.isSuggest)return;
+      target=el;const q=normPlace(el.value);if(!q){hide();return}
+      const starts=[],words=[];
+      for(const x of list){if(x.key.startsWith(q))starts.push(x);else if(x.words.some(w=>w.startsWith(q)))words.push(x);}
+      shown=[...starts,...words].filter(x=>x.key!==q).slice(0,8);active=-1;
+      if(!shown.length){hide();return}
+      render();place();box.classList.remove('hidden');
+    });
+    document.addEventListener('keydown',e=>{
+      if(box.classList.contains('hidden')||!target||e.target!==target)return;
+      if(e.key==='ArrowDown'){e.preventDefault();active=(active+1)%shown.length;render()}
+      else if(e.key==='ArrowUp'){e.preventDefault();active=(active-1+shown.length)%shown.length;render()}
+      else if(e.key==='Enter'&&active>=0){e.preventDefault();pick(active)}
+      else if(e.key==='Tab'&&shown.length&&active<0){pick(0)}
+      else if(e.key==='Escape'){hide()}
+    });
+    box.addEventListener('mousedown',e=>{const it=e.target.closest('.ps-item');if(it){e.preventDefault();pick(Number(it.dataset.i))}});
+    document.addEventListener('focusout',e=>{if(e.target===target)setTimeout(hide,120)});
+    window.addEventListener('resize',hide);
+    ['fromCity','toCity','cargoFrom','cargoTo','transitFrom','transitTo','cashPlace','extraPlace','dieselLocation','platonLocation','tripFrom','tripTo'].forEach(id=>{const el=document.getElementById(id);if(el){el.dataset.place='1';el.removeAttribute('list');el.setAttribute('autocomplete','off')}});
+  }catch(err){console.warn('Podskazka yuklanmadi:',err)}
 })();

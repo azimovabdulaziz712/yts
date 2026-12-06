@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 </head>
-<body> 
+<body>
   <section id="loginPage" class="login-page">
     <header class="topbar">
       <a class="brand" href="#"><i class="fa-solid fa-truck"></i><span>FURA SYSTEM</span></a>
@@ -37,6 +37,11 @@
         <div><button id="vehiclePickerBtn" type="button" class="vehicle-picker-btn">Mashina tanlash ▾</button><small id="driverNumber">Fura haydovchisi</small></div>
       </div>
       <button class="menu-link active" data-view="home"><i class="fa-solid fa-house"></i> Asosiy joy</button>
+      <button class="menu-link" data-view="cargoTake"><i class="fa-solid fa-boxes-packing"></i> Yuk olish</button>
+      <button class="menu-link" data-view="cash"><i class="fa-solid fa-hand-holding-dollar"></i> Naxt pul</button>
+      <button class="menu-link" data-view="transit"><i class="fa-solid fa-road-barrier"></i> Perexod</button>
+      <button class="menu-link" data-view="fuel"><i class="fa-solid fa-gas-pump"></i> Yoqilg‘i</button>
+      <button class="menu-link" data-view="extra"><i class="fa-solid fa-file-invoice-dollar"></i> Qo‘shimcha rasxod</button>
       <button class="menu-link" data-view="vehicle"><i class="fa-solid fa-truck-fast"></i> Mashina haqida ma’lumot</button>
       <button class="menu-link" data-view="routes"><i class="fa-solid fa-route"></i> Yo‘nalishlar</button>
       <button class="menu-link" data-view="repair"><i class="fa-solid fa-screwdriver-wrench"></i> Remont</button>
@@ -48,12 +53,10 @@
       <button class="menu-link" data-view="history"><i class="fa-solid fa-clock-rotate-left"></i> Eski reyslar</button>
       <button type="button" id="logoutBtn" class="logout-btn"><i class="fa-solid fa-right-from-bracket"></i> Chiqish</button>
       <div class="sidebar-bottom"><i class="fa-solid fa-shield-halved"></i><span>Yo‘lingiz bexatar bo‘lsin!</span></div>
-    </aside>   
-  
-    <main class="main-content">  
+    </aside>
 
+    <main class="main-content">
       <div class="main-header">
-        
         <div><p class="eyebrow">TRANSPORT BOSHQARUVI</p><h1 id="pageTitle">Asosiy joy</h1></div>
         <div class="header-actions"><label class="language-label" for="languageSelect">Til</label><select id="languageSelect" class="language-select"><option value="uz">O‘zbekcha</option><option value="ru">Русский</option><option value="kk">Қазақша</option><option value="zh">中文</option></select><div class="status"><span></span> Tizim faol</div></div>
       </div>
@@ -69,36 +72,118 @@
         </div>
         <div class="workspace">
           <section class="route-panel">
-            <div class="section-heading"><div><h3>Yo‘nalish xaritasi</h3><p>Shaharlarni kiriting va xaritada belgilang</p></div><span class="live-dot"></span></div>
+            <div class="section-heading"><div><h3>Yo‘nalish xaritasi</h3><p>Shaharlarni kiriting. Yo‘l chizig‘ini ushlab chegara joyiga surib qo‘ying.</p></div><span class="live-dot"></span></div>
             <div class="map-frame"><div id="mapCanvas" role="application" aria-label="Osiyo yo‘nalish xaritasi"></div></div>
-            <div class="map-legend"><span><i class="legend-dot origin"></i> Boshlanish shahri</span><span><i class="legend-dot destination"></i> Borish shahri</span><a id="largeMapLink" href="https://www.openstreetmap.org/#map=4/42/85" target="_blank" rel="noreferrer">Katta xarita ↗</a></div>
+            <div class="map-legend"><span><i class="legend-dot origin"></i> Boshlanish shahri</span><span><i class="legend-dot destination"></i> Borish shahri</span><span><i class="legend-dot via"></i> Chegara (suring)</span><a id="largeMapLink" href="https://www.openstreetmap.org/#map=4/42/85" target="_blank" rel="noreferrer">Katta xarita ↗</a></div>
           </section>
           <section class="route-form panel">
             <div class="section-heading"><div><h3>Mashina haqida ma’lumot</h3><p>Qayerga ketayotganingizni kiriting</p></div><i class="fa-solid fa-location-crosshairs"></i></div>
             <form id="routeForm">
               <label for="fromCity">Qayerdan ketmoqda?</label><input id="fromCity" type="text" placeholder="Masalan: Toshkent" required>
-              <label for="toCity">Qayerga ketmoqda?</label><input id="toCity" type="text" placeholder="Masalan: Moskva" required>
+              <div id="stopList"></div><button type="button" id="addStopBtn" class="stop-add-btn"><i class="fa-solid fa-plus"></i> Nuqta qo‘shish</button><label for="toCity">Qayerga ketmoqda?</label><input id="toCity" type="text" placeholder="Masalan: Moskva" required>
+              <label for="cargoTons">Yuk necha tonna?</label><input id="cargoTons" type="number" min="0" step="0.01" placeholder="Masalan: 20" inputmode="decimal">
               <label for="cargoInfo">Yuk</label><textarea id="cargoInfo" rows="3" placeholder="Yuk turi yoki qo‘shimcha ma’lumot..."></textarea>
               <button type="submit" class="primary-btn"><i class="fa-solid fa-route"></i> Yo‘nalishni ko‘rsatish</button>
             </form>
             <div id="routeMessage" class="route-message">Boshlanish va borish shaharlarini kiriting.</div>
           </section>
         </div>
-        <div class="home-cargo-box">
+        
+      </section>
+
+      <section id="cargoView" class="view hidden">
+        <div class="expense-page">
+          <div class="expense-intro"><div><p class="eyebrow">YUK</p><h2>Yuk olish</h2><p>Yuk narxi, qayerdan qayerga va sanani kiriting.</p></div><i class="fa-solid fa-boxes-packing"></i></div>
+          <div class="home-cargo-box">
             <article class="panel expense-card">
-              <div class="section-heading"><div><h3><i class="fa-solid fa-money-bill-transfer expense-green"></i> Yuk narxi</h3><p>Yuk tashish haqini qayd etish</p></div></div>
+              <div class="section-heading"><div><h3><i class="fa-solid fa-money-bill-transfer expense-green"></i> Yuk narxi</h3><p>Har bir bo‘lak (qayerdan → qayerga) uchun yuk narxini kiriting</p></div></div>
               <form id="cargoForm" class="expense-form">
-                <label for="cargoPrice">Yuk narxi (pul)</label><div class="money-input-row"><input id="cargoPrice" type="number" min="0" step="0.01" placeholder="Masalan: 100" required><select id="cargoCurrency"><option value="USD">Dollar ($)</option><option value="UZS">So‘m</option><option value="CNY">Yuan</option><option value="KZT">Tenge</option><option value="RUB">Rubl</option></select></div><div id="cargoConversion" class="currency-preview">Dollar va so‘mdagi qiymat kurs asosida chiqadi.</div>
-                <label for="cargoFrom">Qayerdan?</label><input id="cargoFrom" type="text" placeholder="Jo‘natish shahri" required>
-                <label for="cargoTo">Qayerga?</label><input id="cargoTo" type="text" placeholder="Yetkazish shahri" required>
-                <label for="cargoDate">Sana</label><input id="cargoDate" type="date" required>
+                <div id="cargoLegRows" class="leg-prices"></div>
+                <button type="button" id="addCargoRow" class="stop-add-btn"><i class="fa-solid fa-plus"></i> Yana yuk qo‘shish</button>
+                <input id="cargoDate" type="hidden">
                 <button class="primary-btn" type="submit"><i class="fa-solid fa-floppy-disk"></i> Yuk narxini saqlash</button>
               </form>
               <p id="cargoSaved" class="expense-feedback"></p>
             </article>
         </div>
+        </div>
       </section>
-
+      <section id="cashView" class="view hidden">
+        <div class="expense-page">
+          <div class="expense-intro"><div><p class="eyebrow">NAXT PUL</p><h2>Naxt pul</h2><p>Qayerda va qancha naxt pul berilgani yoki ishlatilganini yozing.</p></div><i class="fa-solid fa-hand-holding-dollar"></i></div>
+          <div class="ledger-layout">
+            <article class="panel expense-card">
+              <form id="cashForm" class="expense-form">
+                <label for="cashPlace">Qayerda?</label><input id="cashPlace" type="text" list="countryList" placeholder="Shahar yoki davlat" required maxlength="120" autocomplete="off">
+                <label for="cashAmount">Necha pul?</label><div class="money-input-row"><input id="cashAmount" type="number" min="0.01" step="0.01" placeholder="Summa" required><select id="cashCurrency"></select></div>
+                <div id="cashConversion" class="currency-preview">Dollar va so‘mdagi qiymat kurs asosida chiqadi.</div>
+                <label for="cashNote">Izoh</label><input id="cashNote" type="text" placeholder="Izoh yozing" maxlength="200" autocomplete="off">
+                <input id="cashDate" type="hidden">
+                <button class="primary-btn" type="submit"><i class="fa-solid fa-floppy-disk"></i> Saqlash</button>
+              </form>
+              <p id="cashSaved" class="expense-feedback"></p>
+            </article>
+            <article class="panel expense-card ledger-report"><div class="section-heading"><div><h3>Naxt pul hisoboti</h3></div></div><div id="cashReport"></div></article>
+          </div>
+        </div>
+      </section>
+      <section id="extraView" class="view hidden">
+        <div class="expense-page">
+          <div class="expense-intro"><div><p class="eyebrow">QO‘SHIMCHA</p><h2>Qo‘shimcha rasxod</h2><p>Boshqa xarajatlarni qaysi davlatda va qancha sarflanganini yozing.</p></div><i class="fa-solid fa-file-invoice-dollar"></i></div>
+          <div class="ledger-layout">
+            <article class="panel expense-card">
+              <form id="extraForm" class="expense-form">
+                <label for="extraPlace">Qaysi davlatda?</label><input id="extraPlace" type="text" placeholder="Masalan: Rossiya" required maxlength="120" autocomplete="off">
+                <label for="extraAmount">Necha pul?</label><div class="money-input-row"><input id="extraAmount" type="number" min="0.01" step="0.01" placeholder="Summa" required><select id="extraCurrency"></select></div>
+                <div id="extraConversion" class="currency-preview">Dollar va so‘mdagi qiymat kurs asosida chiqadi.</div>
+                <label for="extraNote">Izoh</label><input id="extraNote" type="text" placeholder="Nimaga sarflandi?" maxlength="200" autocomplete="off">
+                <input id="extraDate" type="hidden">
+                <button class="primary-btn" type="submit"><i class="fa-solid fa-floppy-disk"></i> Saqlash</button>
+              </form>
+              <p id="extraSaved" class="expense-feedback"></p>
+            </article>
+            <article class="panel expense-card ledger-report"><div class="section-heading"><div><h3>Qo‘shimcha rasxod hisoboti</h3></div></div><div id="extraReport"></div></article>
+          </div>
+        </div>
+      </section>
+      <section id="transitView" class="view hidden">
+        <div class="expense-page">
+          <div class="expense-intro"><div><p class="eyebrow">PEREXOD</p><h2>Perexod</h2><p>Chegara (perexod) to‘lovlarini qayerdan qayerga o‘tgani bilan yozing.</p></div><i class="fa-solid fa-road-barrier"></i></div>
+          <div class="ledger-layout">
+            <article class="panel expense-card">
+              <form id="transitForm" class="expense-form">
+                <label for="transitFrom">Qayerdan?</label><input id="transitFrom" type="text" list="countryList" placeholder="Masalan: Qirg‘iziston" required maxlength="120" autocomplete="off">
+                <label for="transitTo">Qayerga?</label><input id="transitTo" type="text" list="countryList" placeholder="Masalan: Qozog‘iston" required maxlength="120" autocomplete="off">
+                <label for="transitAmount">Necha pul?</label><div class="money-input-row"><input id="transitAmount" type="number" min="0.01" step="0.01" placeholder="Summa" required><select id="transitCurrency"></select></div>
+                <div id="transitConversion" class="currency-preview">Dollar va so‘mdagi qiymat kurs asosida chiqadi.</div>
+                <input id="transitDate" type="hidden">
+                <button class="primary-btn" type="submit"><i class="fa-solid fa-floppy-disk"></i> Saqlash</button>
+              </form>
+              <p id="transitSaved" class="expense-feedback"></p>
+            </article>
+            <article class="panel expense-card ledger-report"><div class="section-heading"><div><h3>Perexod hisoboti</h3></div></div><div id="transitReport"></div></article>
+          </div>
+        </div>
+      </section>
+      <section id="fuelView" class="view hidden">
+        <div class="expense-page">
+          <div class="expense-intro"><div><p class="eyebrow">YOQILG‘I</p><h2>Yoqilg‘i</h2><p>Dizel / solyarka xarajatini kiriting va hisobotni ko‘ring.</p></div><i class="fa-solid fa-gas-pump"></i></div>
+          <div class="expense-grid">
+            <article class="panel expense-card">
+              <div class="section-heading"><div><h3><i class="fa-solid fa-gas-pump expense-blue"></i> Dizel / Solyarka</h3><p>Yoqilg‘i xarajatini qayd etish</p></div></div>
+              <form id="dieselForm" class="expense-form">
+                <label for="dieselLiters">Necha litr quyildi?</label><input id="dieselLiters" type="number" min="0.1" step="0.1" placeholder="Masalan: 350" required>
+                <label for="dieselLocation">Qayerda quyildi?</label><input id="dieselLocation" type="text" placeholder="Shahar yoki zapravka nomi" required>
+                <label for="dieselUnitPrice">1 litr narxi va valyuta</label><div class="money-input-row"><input id="dieselUnitPrice" type="number" min="0" step="0.01" placeholder="Masalan: 20000"><select id="dieselCurrency"><option value="USD">Dollar ($)</option><option value="UZS">So‘m</option><option value="CNY">Yuan</option><option value="KZT">Tenge</option><option value="RUB">Rubl</option></select></div><label for="dieselPrice">Jami to‘lov (litr × 1 litr narxi, avtomatik hisoblanadi)</label><input id="dieselPrice" type="number" min="0" step="0.01" placeholder="Masalan: 10000000" required><div id="dieselTotalPreview" class="currency-preview"></div><div id="dieselConversion" class="currency-preview">Dollar va so‘mdagi qiymat kurs asosida chiqadi.</div>
+                <label for="dieselDate">Sana</label><input id="dieselDate" type="date" required>
+                <button class="primary-btn" type="submit"><i class="fa-solid fa-floppy-disk"></i> Dizel xarajatini saqlash</button>
+                <button class="report-btn" type="button" data-report="diesel"><i class="fa-solid fa-file-lines"></i> Hisobot</button>
+              </form>
+            </article>
+          </div>
+          <p id="fuelSaved" class="expense-feedback"></p>
+        </div>
+      </section>
       <section id="vehicleView" class="view hidden">
         <div class="panel details-panel"><div class="section-heading"><div><h3>Mashina haqida ma’lumot</h3><p>Avtomobil va safar ma’lumotlarini kiriting</p></div><i class="fa-solid fa-truck-fast"></i></div>
           <div class="vehicle-number"><i class="fa-solid fa-truck"></i><div><small>Avtomobil raqami</small><strong id="vehicleNumberDisplay">—</strong></div></div>
@@ -212,17 +297,7 @@
         <div class="expense-page">
           <div class="expense-intro"><div><p class="eyebrow">MOLIYAVIY NAZORAT</p><h2>Xarajatlar</h2><p>Dizel, yuk narxi va Platon to‘lovlarini kiriting va hisobotlarni ko‘ring.</p></div><i class="fa-solid fa-wallet"></i></div>
           <div class="expense-grid">
-            <article class="panel expense-card">
-              <div class="section-heading"><div><h3><i class="fa-solid fa-gas-pump expense-blue"></i> Dizel / Solyarka</h3><p>Yoqilg‘i xarajatini qayd etish</p></div></div>
-              <form id="dieselForm" class="expense-form">
-                <label for="dieselLiters">Necha litr quyildi?</label><input id="dieselLiters" type="number" min="0.1" step="0.1" placeholder="Masalan: 350" required>
-                <label for="dieselLocation">Qayerda quyildi?</label><input id="dieselLocation" type="text" placeholder="Shahar yoki zapravka nomi" required>
-                <label for="dieselUnitPrice">1 litr narxi va valyuta</label><div class="money-input-row"><input id="dieselUnitPrice" type="number" min="0" step="0.01" placeholder="Masalan: 20000"><select id="dieselCurrency"><option value="USD">Dollar ($)</option><option value="UZS">So‘m</option><option value="CNY">Yuan</option><option value="KZT">Tenge</option><option value="RUB">Rubl</option></select></div><label for="dieselPrice">Jami to‘lov (litr × 1 litr narxi, avtomatik hisoblanadi)</label><input id="dieselPrice" type="number" min="0" step="0.01" placeholder="Masalan: 10000000" required><div id="dieselTotalPreview" class="currency-preview"></div><div id="dieselConversion" class="currency-preview">Dollar va so‘mdagi qiymat kurs asosida chiqadi.</div>
-                <label for="dieselDate">Sana</label><input id="dieselDate" type="date" required>
-                <button class="primary-btn" type="submit"><i class="fa-solid fa-floppy-disk"></i> Dizel xarajatini saqlash</button>
-                <button class="report-btn" type="button" data-report="diesel"><i class="fa-solid fa-file-lines"></i> Hisobot</button>
-              </form>
-            </article>
+            
             <article class="panel expense-card">
               <div class="section-heading"><div><h3><i class="fa-solid fa-user-tie expense-green"></i> Shafyor oyligi</h3><p>Manzillar va berilgan oylikni yozing</p></div></div>
               <form id="salaryForm" class="expense-form">

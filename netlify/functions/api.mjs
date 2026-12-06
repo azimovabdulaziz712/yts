@@ -4,10 +4,9 @@
 import crypto from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 
-let _db = null; 
-export function __setDb(d) { _db = d; } 
-function db() { 
-  
+let _db = null;
+export function __setDb(d) { _db = d; }
+function db() {
   if (_db) return _db;
   const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return null;
@@ -20,21 +19,21 @@ const configured = () => !!db() && secret().length >= 32 && !!dataKey();
 // Ma'lumotlar serverda AES-256-GCM bilan shifrlanib saqlanadi (kalit: DATA_KEY). AAD = mashina_id:kalit
 function encVal(vid, key, value) {
   const iv = crypto.randomBytes(12);
-  const c = crypto.createCipheriv('aes-256-gcm', dataKey(), iv); 
-  c.setAAD(Buffer.from(`${vid}:${key}`)); 
+  const c = crypto.createCipheriv('aes-256-gcm', dataKey(), iv);
+  c.setAAD(Buffer.from(`${vid}:${key}`));
   const ct = Buffer.concat([c.update(String(value), 'utf8'), c.final()]);
   return 'sv1:' + iv.toString('base64') + '.' + ct.toString('base64') + '.' + c.getAuthTag().toString('base64');
 }
 function decVal(vid, key, blob) {
   if (typeof blob !== 'string' || !blob.startsWith('sv1:')) return blob;
-  try { 
+  try {
     const [iv, ct, tag] = blob.slice(4).split('.').map((x) => Buffer.from(x, 'base64'));
     const d = crypto.createDecipheriv('aes-256-gcm', dataKey(), iv);
-    d.setAAD(Buffer.from(`${vid}:${key}`)); d.setAuthTag(tag); 
+    d.setAAD(Buffer.from(`${vid}:${key}`)); d.setAuthTag(tag);
     return Buffer.concat([d.update(ct), d.final()]).toString('utf8');
   } catch { return null; }
-} 
- 
+}
+
 const HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
   'Cache-Control': 'no-store',
