@@ -1,5 +1,5 @@
 // FURA SYSTEM — server API (Netlify Function). Barcha ruxsat tekshiruvlari shu yerda.
-// Muhit o'zgaruvchilari: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SESSION_SECRET (32+ belgi),
+// Muhit o'zgaruvchilari: SUPABASE_URL, SUPABASE_SECRET_KEY (yoki eski SUPABASE_SERVICE_ROLE_KEY), SESSION_SECRET (32+ belgi),
 // OWNER_HASH_1, OWNER_HASH_2 (tools/owner-hash.html bergan "pbkdf2$..." qatorlari).
 import crypto from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
@@ -8,9 +8,11 @@ let _db = null;
 export function __setDb(d) { _db = d; }
 function db() {
   if (_db) return _db;
-  const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return null;
-  _db = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const SUPABASE_URL = process.env.SUPABASE_URL;
+  // Yangi (SUPABASE_SECRET_KEY = sb_secret_...) yoki eski (SERVICE_ROLE) kalit — ikkalasi ham ishlaydi
+  const KEY = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!SUPABASE_URL || !KEY) return null;
+  _db = createClient(SUPABASE_URL, KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   return _db;
 }
 const secret = () => process.env.SESSION_SECRET || '';

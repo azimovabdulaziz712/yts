@@ -22,7 +22,7 @@ istalgan kompyuter va telefondan bir xil ko'rinadi.
 ## 3. Netlify
 1. Loyihani GitHub'ga yuklang va Netlify'da "Import from Git" orqali ulang (shunda `@supabase/supabase-js` o'rnatiladi; oddiy zip-drag-and-drop funksiyalar uchun kutubxonani o'rnatmaydi).
 2. Site settings → Environment variables:
-   `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SESSION_SECRET`, `DATA_KEY`, `OWNER_HASH_1`, `OWNER_HASH_2`
+   `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (sb_secret_... — Supabase'dagi «Secret key»; eski `SUPABASE_SERVICE_ROLE_KEY` ham ishlaydi), `SESSION_SECRET`, `DATA_KEY`, `OWNER_HASH_1`, `OWNER_HASH_2`
 3. Qayta deploy qiling. Kirish sahifasidagi yozuvda "Server rejimi" ko'rinishi kerak.
 
 ## 4. Eski ma'lumotlarni ko'chirish
