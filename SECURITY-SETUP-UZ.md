@@ -34,3 +34,9 @@ Eski mashina ma'lumotlari uchun eski mashina paroli bir marta so'raladi (bekor q
 - Eski lokal mashina ma'lumotlari shifrlangan bo'lsa, mashinaga birinchi kirishda eski parol bir marta so'raladi.
 - Firma paroli bilmaydigan odam mashinalarga kira olmaydi; firma parolini kuchli qiling.
 - Bu kod haqiqiy Supabase va haqiqiy brauzerda sinalmagan, faqat simulyatsiyada tekshirilgan: birinchi ishga tushirishda hammasini sinab ko'ring.
+
+---
+## Kompyuteringizda sinash (Supabase bilan)
+Live Server Netlify funksiyalarini ishlata olmaydi, shuning uchun u "Lokal rejim"da qoladi.
+Supabase bilan sinash uchun terminalda: `npm install` so'ng `npm run dev` (http://localhost:8888).
+`.env` fayli (`.env.example` dan nusxa) shu papkada turishi kerak. Sahifada "Server rejimi" yozuvi chiqsa — Supabase ulangan.
